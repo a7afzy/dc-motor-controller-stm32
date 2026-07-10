@@ -23,6 +23,10 @@
 /* USER CODE BEGIN Includes */
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
+
+#define counts_per_rev 1433.1f
+#define interval 50.0f
 
 /* USER CODE END Includes */
 
@@ -43,6 +47,7 @@
 
 /* Private variables ---------------------------------------------------------*/
 TIM_HandleTypeDef htim1;
+TIM_HandleTypeDef htim2;
 DMA_HandleTypeDef hdma_tim1_ch1;
 
 UART_HandleTypeDef huart2;
@@ -59,6 +64,7 @@ static void MX_GPIO_Init(void);
 static void MX_DMA_Init(void);
 static void MX_TIM1_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_TIM2_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -66,11 +72,31 @@ static void MX_USART2_UART_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
-char rxBuf[4]; //Receives input
+int _write(int file, char *ptr, int len) {
+    int DataIdx;
+    for (DataIdx = 0; DataIdx < len; DataIdx++) {
+        ITM_SendChar(*ptr++);
+    }
+    return len;
+}
+
+char rxBuf[4] = {0}; //Receives input
 uint8_t ch; //Buffer to store into rxBuf
 uint8_t i; //Index
-char txBuf[20]; //Outputs duty cycle
+char txBuf[120] = {0}; //Outputs duty cycle
 int duty = 0; //Directly changes duty
+
+volatile int32_t pulse = 0;
+uint32_t last_time;  //Sets time for how long in between each encoder message
+volatile int8_t uart_rx_ready; //FLag
+
+int32_t delta_count = 0; //  To look at how the counts have changed in set time
+float RPM = 0; //RPM
+uint32_t elapsed = 0; //Looks at elapsed time
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
+	uart_rx_ready = 1; //Sets uart back to 1 after UART Rx is finished
+}
 
 /* USER CODE END 0 */
 
@@ -106,14 +132,21 @@ int main(void)
   MX_DMA_Init();
   MX_TIM1_Init();
   MX_USART2_UART_Init();
+  MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
 
   TIM1 -> CCR1 = duty; //CCR is made to equal to duty variable
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1); //PWM by itself
+  HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL); // Starts encoder
 
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, GPIO_PIN_SET); //Sets pin to 3.3V to power the encoder
 
+  last_time = HAL_GetTick(); //Syncs this variable to current time since MCU running, so that we can calculate elpased time
 
+  HAL_UART_Receive_IT(&huart2, &ch, 1); //Receives letter
 
+  TIM2->CNT = 0; //Sets counter to 0 before starting
+  pulse = __HAL_TIM_GET_COUNTER(&htim2); //Equates pulse to the counter
 
   /* USER CODE END 2 */
 
@@ -124,9 +157,10 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  HAL_UART_Receive(&huart2, &ch, 1, HAL_MAX_DELAY); //Receives each character
-	  if(ch == '\r' ||ch == '\n' ) { //If enter moves to change duty
-		  if (i > 0) { //Makes sure it runs when there is at least something in rxBuf
+	  if (uart_rx_ready == 1) { //Flag, code in if runs only when letter is typed and UART goes through callback
+
+	  if(ch== '\r' ||ch == '\n' ) { //If enter moves to change duty
+		  if (i > 0 && i < sizeof(rxBuf)) { //Makes sure it runs when there is at least something in rxBuf and that i is not more than 4
 		  rxBuf[i] = '\0'; //Sets the index as \0 to indicate end off.
 
 		  duty = atoi(rxBuf); //Converts rxBuf values to an actual integer
@@ -134,20 +168,54 @@ int main(void)
 		  if(duty < 0) duty = 0; //Makes sure that program doesnt break by entering less than 0 or more than 100
 		  if(duty > 100) duty = 100;
 
-		  int len = snprintf(txBuf, sizeof(txBuf), "Duty Cycle: %d%%\r\n", duty); //snprint returns a length and also reformats txbuf to the string typed
+		  int len = snprintf(txBuf, sizeof(txBuf), "\r\nDuty Cycle: %d%%\r\n", duty); //snprint returns a length and also reformats txbuf to the string typed
 
 		  HAL_UART_Transmit_DMA(&huart2,(uint8_t *) txBuf, len); //Outputs duty cycle value
 
 		  TIM1 -> CCR1 = duty; //Changes duty cycle
 
 		  i = 0; //Sets indx back to 0 to start again
+		  HAL_Delay(100); //To allow message to be printed
 		  }
+		  else i = 0; //sets i to 0 if condition not met, safety
 	  }
+
 
 	  else if((ch >= '0') && (ch <= '9')) { //If no enter and want to enter more values
 
-		  if (i < sizeof(rxBuf) - 1) rxBuf[i++] = ch; // makes sure you cant enter more than 3 values and also makes rxBuf = ch
+		  if (i == 0) {
+			  int len = snprintf(txBuf, sizeof(txBuf), "\r\nCMD: %c", ch); //prints value of ch at the first time we enter ch when rxbuf is at i=0
+			  HAL_UART_Transmit_DMA(&huart2, (uint8_t *)txBuf, len);
+		  }
+
+		  if (i < sizeof(rxBuf) - 1){
+			  rxBuf[i++] = ch;// makes sure you cant enter more than 3 values and also makes rxBuf = ch
+			  HAL_UART_Transmit_DMA(&huart2, &ch, 1); //transmits the next ch
+		  }
 	  }
+
+	  uart_rx_ready = 0; //sets uart to 0 to stop receive running again and reading the character we already entered in buffer
+	  HAL_UART_Receive_IT(&huart2, &ch, 1); //Set UART receive back on to receive another letter
+	  }
+
+	  if (i == 0) { //Only runs when nothing is being typed so it doesnt block the numbers we type and we can see everything
+		  if (HAL_GetTick() - last_time >= interval) { // Non-blocking 50ms check, runs every interval of 50ms
+
+
+			  elapsed = HAL_GetTick() - last_time; //Checks elapsed time in case its been more than 50ms say if we have been typing stuff elapsed time would be higher than the interval condition we set
+
+			  delta_count = (int32_t)__HAL_TIM_GET_COUNTER(&htim2) - pulse; //Checks differences of count since last time we checked
+			  pulse += delta_count; //Sets pulse to new current number of counts
+
+			  RPM = ((float)delta_count/counts_per_rev) * (60000.0f/elapsed); //calculates RPM
+
+
+			  int len = snprintf(txBuf, sizeof(txBuf), "\033[2K\033[1GRPM: %4ld", (long)RPM); //Uses ANSIS formatting to to store in txbuf so we can print the RPM later on
+			  HAL_UART_Transmit_DMA(&huart2,(uint8_t *) txBuf, len);
+
+			  last_time += elapsed; //sets the last time to the current time so that when we run this again after interval we compare to this time we had
+	   }
+	   }
 
   }
   /* USER CODE END 3 */
@@ -281,6 +349,55 @@ static void MX_TIM1_Init(void)
 }
 
 /**
+  * @brief TIM2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM2_Init(void)
+{
+
+  /* USER CODE BEGIN TIM2_Init 0 */
+
+  /* USER CODE END TIM2_Init 0 */
+
+  TIM_Encoder_InitTypeDef sConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM2_Init 1 */
+
+  /* USER CODE END TIM2_Init 1 */
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 0;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 4294967295;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC1Filter = 0;
+  sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC2Filter = 0;
+  if (HAL_TIM_Encoder_Init(&htim2, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM2_Init 2 */
+
+  /* USER CODE END TIM2_Init 2 */
+
+}
+
+/**
   * @brief USART2 Initialization Function
   * @param None
   * @retval None
@@ -358,6 +475,7 @@ static void MX_DMA_Init(void)
   */
 static void MX_GPIO_Init(void)
 {
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
   /* USER CODE BEGIN MX_GPIO_Init_1 */
 
   /* USER CODE END MX_GPIO_Init_1 */
@@ -366,6 +484,16 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOF_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin : PA5 */
+  GPIO_InitStruct.Pin = GPIO_PIN_5;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 

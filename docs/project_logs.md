@@ -383,3 +383,244 @@ Stage 6 passed. The STM32 successfully received duty-cycle commands over USART2 
 Next step:
 
 If Stage 6 passes, move to adding a more practical speed input method or feedback measurement, such as potentiometer control, button control, current sensing, or RPM sensing.
+
+## Stage 7 — Encoder RPM measurement
+
+Date: 07/07/2026  Completed: 10/07/2026
+
+Goal:  
+Verify that the STM32 can read quadrature encoder pulses from the DC motor and calculate motor speed in RPM while the motor is driven by PWM.
+
+Circuit/setup:
+- Board: NUCLEO-G474RE
+- Motor: 6 V 300 RPM N20 DC gear motor with Hall quadrature encoder
+- Motor driver: soldered perfboard version of the low-side IRLB8721 MOSFET driver from previous stages
+- Main motor-driver components: IRLB8721 MOSFET, 220 Ω gate resistor, 10 kΩ gate pulldown, flyback diode, bulk capacitor, 100 nF ceramic capacitor
+- Flyback diode: 1N5819 Schottky diode
+- Previous diode note: earlier testing used a 1N5820 Schottky diode; the soldered perfboard version uses 1N5819
+- Bulk capacitor: fitted across PSU + and PSU -
+- Ceramic capacitor: 100 nF fitted across PSU + and PSU -
+- Supply: 5–6 V from bench PSU
+- Current limit: 0.5 A initial limit
+- PWM pin/peripheral: PC0 / TIM1 PWM channel
+- PWM frequency: approximately 9.9 kHz
+- Encoder supply: PA5 GPIO output set HIGH, used as 3.3 V encoder VCC during this test
+- Encoder outputs: digital quadrature Hall encoder outputs A and B
+- Encoder A pin: PA0 / TIM2_CH1
+- Encoder B pin: PA1 / TIM2_CH2
+- Encoder VCC pin used during test: PA5 configured as GPIO output HIGH
+- Encoder timer/peripheral: TIM2 configured in encoder mode, TI1 and TI2
+- UART interface: USART2
+- Terminal software: Tera Term
+- Baud rate: 115200
+- Important wiring note: STM32 GND, PSU negative, MOSFET source, motor encoder ground, and gate pulldown reference are connected to the same common ground.
+
+Initial setup note:
+
+Before Stage 7 testing, the low-side MOSFET motor driver circuit was moved from breadboard to soldered perfboard. The circuit still uses the same IRLB8721 MOSFET, gate resistor, gate pulldown, flyback diode, and supply capacitors, but with a more stable soldered power path. After moving to perfboard, the motor driver still switched correctly. The oscilloscope waveform appeared slightly noisier and required more careful triggering, likely due to layout and motor switching noise.
+
+Circuit diagram:
+
+```text
+Motor power circuit: same low-side MOSFET driver as previous stages
+
+       +V from PSU
+            │
+            ├───────────────┐
+            │               │
+          Motor          1N5819 diode
+            │        cathode/stripe ↑
+            │        anode ↓
+            ├───────────────┘
+            │
+       Drain — IRLB8721 — Source
+                              │
+                              │
+PSU negative / common ground ─┴──────── STM32 GND
+                              │
+                              │
+                          10 kΩ pulldown
+                              │
+PC0 PWM ─ 220 Ω ──────────────┘
+        gate resistor
+
+Capacitors:
+bulk capacitor + → PSU +
+bulk capacitor - → PSU -
+100 nF ceramic across PSU + and PSU -
+
+Encoder wiring:
+Encoder VCC → PA5 GPIO output HIGH, 3.3 V logic level
+Encoder GND → common ground
+Encoder A   → PA0 / TIM2_CH1
+Encoder B   → PA1 / TIM2_CH2
+
+UART output:
+STM32 → USART2 → Tera Term → duty/RPM display
+```
+
+Expected result:
+- Encoder A and B produce digital square-wave pulses when the motor rotates.
+- Encoder A and B are phase-shifted by approximately 90°.
+- STM32 TIM2 counts encoder pulses in hardware using encoder mode.
+- RPM is calculated from encoder count change over a measured time window.
+- RPM increases as PWM duty cycle increases.
+- RPM returns close to 0 when the motor is stopped.
+- UART accepts duty-cycle commands and prints the duty cycle/RPM display.
+
+Initial encoder oscilloscope check:
+
+Encoder A and Encoder B produced square-wave pulse signals when the motor shaft rotated. Encoder A was measured approximately 88° ahead of Encoder B, which is close to the expected 90° quadrature phase shift. This confirmed that the encoder outputs are working and suitable for speed/direction measurement using STM32 timer encoder mode.
+
+TIM2 encoder configuration:
+
+```text
+TIM2 mode: Encoder mode TI1 and TI2
+TIM2_CH1: PA0 / Encoder A
+TIM2_CH2: PA1 / Encoder B
+Prescaler: 0
+Counter period: 4294967295
+Counter mode: Up
+IC1 polarity: Rising edge
+IC2 polarity: Rising edge
+IC1 filter: 0
+IC2 filter: 0
+```
+
+TIM2 encoder mode was confirmed by checking the TIM2 SMCR register. The SMS field showed encoder mode active rather than normal internal-clock timer mode.
+
+RPM calculation method:
+
+```text
+delta_count = current_count - previous_count
+
+RPM = (delta_count / counts_per_rev) × (60000 / elapsed_time_ms)
+```
+
+The code uses actual elapsed time from `HAL_GetTick()` rather than assuming the sample interval is perfectly fixed. This reduces RPM error if UART processing or terminal output causes small timing variations.
+
+Counts-per-revolution calibration:
+
+The encoder counts per output shaft revolution were calibrated experimentally by rotating the gearbox output shaft multiple full revolutions and dividing the total encoder count by the number of revolutions.
+
+Calibration readings:
+
+| Test | Output shaft revolutions | Encoder counts | Counts/rev |
+|---|---:|---:|---:|
+| 1 | 10 | 14368 | 1436.8 |
+| 2 | 10 | 14376 | 1437.6 |
+| 3 | 11 | 15706 | 1427.8 |
+| 4 | 10 | 14307 | 1430.7 |
+
+Weighted average:
+
+```text
+Total counts = 58757
+Total revolutions = 41
+
+counts_per_rev = 58757 / 41 ≈ 1433
+```
+
+Final value used:
+
+```text
+counts_per_rev ≈ 1433 counts per gearbox output revolution
+```
+
+UART behaviour:
+
+USART2 was used to enter PWM duty-cycle commands from Tera Term. The STM32 receives digits, stores them in a small command buffer, converts the completed command using `atoi()`, clamps the duty cycle between 0% and 100%, updates the PWM compare value, and prints a duty-cycle confirmation. The terminal also displays measured RPM.
+
+Measurements / observations:
+
+| Check | What to record | Result |
+|---|---|---|
+| Motor driver build | Breadboard or soldered driver | Soldered perfboard low-side MOSFET driver |
+| Flyback diode | Diode used and orientation | 1N5819, cathode/stripe to PSU+/motor+, anode to MOSFET drain/motor- |
+| Encoder supply | Voltage used for encoder VCC | 3.3 V |
+| Encoder A/B waveform | Signal levels and phase shift | A and B produced square waves; A leads B by approximately 88° |
+| PWM frequency | PWM frequency used | Approximately 9.9 kHz |
+| Encoder timer | Timer configured for encoder mode | TIM2 encoder mode TI1 and TI2 |
+| Encoder pins | STM32 pins used | PA0 / TIM2_CH1 and PA1 / TIM2_CH2 |
+| Encoder VCC pin used during test | Encoder power connection | PA5 GPIO output HIGH |
+| Sample time | Time window used for RPM calculation | 50 ms nominal interval, using actual elapsed time in ms |
+| Counts per output revolution | Calibrated counts/rev | Approximately 1433 counts/rev |
+| Duty 0% | Motor state and RPM reading | Motor stopped; terminal showed approximately 0 RPM |
+| Duty 25% | RPM reading | Approximately 77 RPM |
+| Duty 50% | RPM reading | Approximately 168 RPM |
+| Duty 75% | RPM reading | Approximately 227 RPM |
+| Duty 100% | RPM reading | Approximately 300–303 RPM; terminal evidence showed 301 RPM |
+| UART input | Duty command entry | Commands such as 20 and 100 accepted through Tera Term |
+| UART output | Whether duty/RPM prints correctly | Duty confirmation and RPM display worked |
+| STM32 behaviour | Stable/reset/glitching | Firmware stable during successful final test |
+| MOSFET temperature | Cool, slightly warm, hot | No overheating observed |
+
+Evidence captured:
+- Encoder A/B oscilloscope screenshot: `../photos/Stage 7 Evidence/Encoder waveform 100% duty.png`
+- MCU/motor wiring photo: `../photos/Stage 7 Evidence/MCU motor wiring.jpeg`
+- Perfboard wiring photo: `../photos/Stage 7 Evidence/Perfboard wiring.jpeg`
+- STM32CubeMX pin configuration screenshot: `../photos/Stage 7 Evidence/Pin Config.png`
+- Soldered perfboard photo: `../photos/Stage 7 Evidence/Soldering of perboard.jpeg`
+- Terminal screenshot: `../photos/Stage 7 Evidence/Terminal.png`
+
+### Encoder A/B oscilloscope check
+
+![Encoder A/B waveform at 100% duty](../photos/Stage%207%20Evidence/Encoder%20waveform%20100%25%20duty.png)
+
+Encoder A and B were observed on the oscilloscope. Both signals produced square-wave outputs, with Encoder A leading Encoder B by approximately 88°. This confirmed that the Hall encoder was producing valid quadrature signals.
+
+### Perfboard motor driver
+
+![Soldered perfboard motor driver](../photos/Stage%207%20Evidence/Soldering%20of%20perboard.jpeg)
+
+![Perfboard wiring](../photos/Stage%207%20Evidence/Perfboard%20wiring.jpeg)
+
+The motor driver was transferred from breadboard to perfboard before the encoder RPM test. The soldered driver continued to switch the motor correctly using the STM32 PWM signal.
+
+### Stage 7 wiring
+
+![MCU and motor wiring](../photos/Stage%207%20Evidence/MCU%20motor%20wiring.jpeg)
+
+![STM32CubeMX Stage 7 pin configuration](../photos/Stage%207%20Evidence/Pin%20Config.png)
+
+Encoder VCC was connected to PA5 configured as a GPIO output HIGH, encoder GND to common ground, Encoder A to PA0/TIM2_CH1, and Encoder B to PA1/TIM2_CH2. Motor power and encoder grounds were kept common with the STM32 ground.
+
+### UART RPM output
+
+![Tera Term duty-cycle and RPM output](../photos/Stage%207%20Evidence/Terminal.png)
+
+Tera Term was used to enter duty-cycle commands and display measured RPM. The terminal evidence showed approximately 77 RPM at 25% duty, 168 RPM at 50% duty, 227 RPM at 75% duty, and 301 RPM at 100% duty. The measured maximum no-load speed was approximately 300–303 RPM, matching the motor’s rated 300 RPM specification closely.
+
+Problems found:
+
+1. UART receive initially blocked the main loop when `HAL_UART_Receive()` was used with `HAL_MAX_DELAY`. This meant encoder/RPM updates only occurred when typing into the terminal.
+
+2. The UART receive code initially processed the same received character repeatedly because `ch` retained its previous value. This was fixed by using UART receive interrupt logic with a `uart_rx_ready` flag so each character was processed once.
+
+3. The terminal display initially spammed new lines when RPM was printed repeatedly. ANSI escape codes were used to clear and rewrite the RPM line instead.
+
+4. Tera Term command entry and the RPM display interfered with each other because the RPM display constantly rewrote the same line. This was improved by separating command input, duty confirmation, and RPM display behaviour.
+
+5. STM32CubeIDE Live Expressions showed inconsistent/corrupted-looking values during debugging, including values that were impossible from the actual C assignment logic. The firmware was instead validated using the SFR/register view, UART output, and observed motor behaviour.
+
+6. The counts per output shaft revolution were initially unknown. This was solved by manually calibrating the encoder count over multiple gearbox output shaft revolutions.
+
+Fixes made:
+
+- Changed UART receive from blocking receive to interrupt-based receive.
+- Added a UART receive-ready flag so received characters are processed once.
+- Used TIM2 hardware encoder mode rather than counting encoder pulses manually in software.
+- Used `HAL_GetTick()` to calculate actual elapsed time for RPM calculation.
+- Calibrated encoder counts per gearbox output revolution experimentally.
+- Used approximately 1433 counts per output revolution in the RPM calculation.
+- Confirmed TIM2 encoder mode through TIM2 SMCR/SMS register state.
+- Used Tera Term/UART output and register checks instead of relying only on STM32CubeIDE Live Expressions.
+- Verified that 100% duty produced approximately 300–303 RPM, matching the rated motor speed closely.
+
+Conclusion:
+
+Stage 7 passed. The STM32 successfully read quadrature encoder pulses from the N20 DC gear motor using TIM2 encoder mode. The encoder A/B signals were verified on the oscilloscope, with approximately 88° phase shift. The gearbox output shaft encoder count was calibrated experimentally at approximately 1433 counts per revolution. Using this value, the STM32 calculated motor speed in RPM from encoder count change over elapsed time. At 100% PWM duty cycle, the measured no-load speed was approximately 300–303 RPM, which closely matches the motor’s 300 RPM rating. UART duty-cycle control continued to work, and the terminal displayed duty-cycle confirmation and measured RPM. During this test, the encoder VCC was supplied from PA5 configured as a GPIO output HIGH; for a more robust final wiring arrangement, the encoder VCC can be moved to the STM32 3.3 V supply pin.
+
+Next step:
+
+Use the measured RPM value as feedback for closed-loop speed control. The next stage should compare target RPM against measured RPM and adjust PWM duty cycle automatically using a basic proportional or PI control algorithm.
