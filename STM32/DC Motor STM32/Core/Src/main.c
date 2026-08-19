@@ -84,7 +84,7 @@ char rxBuf[4] = {0}; //Receives input
 uint8_t ch; //Buffer to store into rxBuf
 uint8_t i; //Index
 char txBuf[120] = {0}; //Outputs duty cycle
-int duty = 0; //Directly changes duty
+float duty = 0; //Directly changes duty
 
 volatile int32_t pulse = 0;
 uint32_t last_time;  //Sets time for how long in between each encoder message
@@ -93,6 +93,8 @@ volatile int8_t uart_rx_ready; //FLag
 int32_t delta_count = 0; //  To look at how the counts have changed in set time
 float RPM = 0; //RPM
 uint32_t elapsed = 0; //Looks at elapsed time
+
+float target_rpm = 0;
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 	uart_rx_ready = 1; //Sets uart back to 1 after UART Rx is finished
@@ -159,48 +161,44 @@ int main(void)
     /* USER CODE BEGIN 3 */
 	  if (uart_rx_ready == 1) { //Flag, code in if runs only when letter is typed and UART goes through callback
 
-	  if(ch== '\r' ||ch == '\n' ) { //If enter moves to change duty
-		  if (i > 0 && i < sizeof(rxBuf)) { //Makes sure it runs when there is at least something in rxBuf and that i is not more than 4
-		  rxBuf[i] = '\0'; //Sets the index as \0 to indicate end off.
+	 	  if(ch== '\r' ||ch == '\n' ) { //If enter moves to change duty
+	 		  if (i > 0 && i < sizeof(rxBuf)) { //Makes sure it runs when there is at least something in rxBuf and that i is not more than 4
+	 		  rxBuf[i] = '\0'; //Sets the index as \0 to indicate end off.
 
-		  duty = atoi(rxBuf); //Converts rxBuf values to an actual integer
+	 		  target_rpm = atoi(rxBuf); //Converts rxBuf values to an actual integer
 
-		  if(duty < 0) duty = 0; //Makes sure that program doesnt break by entering less than 0 or more than 100
-		  if(duty > 100) duty = 100;
+	 		  if(target_rpm < 0) target_rpm = 0; //Makes sure that program doesnt break by entering less than 0 or more than 100
+	 		  if(target_rpm > 300) target_rpm = 300;
 
-		  int len = snprintf(txBuf, sizeof(txBuf), "\r\nDuty Cycle: %d%%\r\n", duty); //snprint returns a length and also reformats txbuf to the string typed
+	 		 int len = snprintf(txBuf, sizeof(txBuf), "\r\nTarget RPM: %ld \r\n", (long)target_rpm); //snprint returns a length and also reformats txbuf to the string typed
+	 		 HAL_UART_Transmit_DMA(&huart2,(uint8_t *) txBuf, len);
+	 		  i = 0; //Sets indx back to 0 to start again
+	 		  HAL_Delay(100); //To allow message to be printed
 
-		  HAL_UART_Transmit_DMA(&huart2,(uint8_t *) txBuf, len); //Outputs duty cycle value
-
-		  TIM1 -> CCR1 = duty; //Changes duty cycle
-
-		  i = 0; //Sets indx back to 0 to start again
-		  HAL_Delay(100); //To allow message to be printed
-		  }
-		  else i = 0; //sets i to 0 if condition not met, safety
-	  }
+	 		  }
+	 		  else i = 0; //sets i to 0 if condition not met, safety
+	 	  }
 
 
-	  else if((ch >= '0') && (ch <= '9')) { //If no enter and want to enter more values
+	 	  else if((ch >= '0') && (ch <= '9')) { //If no enter and want to enter more values
 
-		  if (i == 0) {
-			  int len = snprintf(txBuf, sizeof(txBuf), "\r\nCMD: %c", ch); //prints value of ch at the first time we enter ch when rxbuf is at i=0
-			  HAL_UART_Transmit_DMA(&huart2, (uint8_t *)txBuf, len);
-		  }
+	 		  if (i == 0) {
+	 			  int len = snprintf(txBuf, sizeof(txBuf), "\r\nTarget RPM: %c", ch); //prints value of ch at the first time we enter ch when rxbuf is at i=0
+	 			  HAL_UART_Transmit_DMA(&huart2, (uint8_t *)txBuf, len);
+	 		  }
 
-		  if (i < sizeof(rxBuf) - 1){
-			  rxBuf[i++] = ch;// makes sure you cant enter more than 3 values and also makes rxBuf = ch
-			  HAL_UART_Transmit_DMA(&huart2, &ch, 1); //transmits the next ch
-		  }
-	  }
+	 		  if (i < sizeof(rxBuf) - 1){
+	 			  rxBuf[i++] = ch;// makes sure you cant enter more than 3 values and also makes rxBuf = ch
+	 			  HAL_UART_Transmit_DMA(&huart2, &ch, 1); //transmits the next ch
+	 		  }
+	 	  }
 
-	  uart_rx_ready = 0; //sets uart to 0 to stop receive running again and reading the character we already entered in buffer
-	  HAL_UART_Receive_IT(&huart2, &ch, 1); //Set UART receive back on to receive another letter
-	  }
+	 	  uart_rx_ready = 0; //sets uart to 0 to stop receive running again and reading the character we already entered in buffer
+	 	  HAL_UART_Receive_IT(&huart2, &ch, 1); //Set UART receive back on to receive another letter
+	 	  }
 
 	  if (i == 0) { //Only runs when nothing is being typed so it doesnt block the numbers we type and we can see everything
 		  if (HAL_GetTick() - last_time >= interval) { // Non-blocking 50ms check, runs every interval of 50ms
-
 
 			  elapsed = HAL_GetTick() - last_time; //Checks elapsed time in case its been more than 50ms say if we have been typing stuff elapsed time would be higher than the interval condition we set
 
@@ -213,9 +211,20 @@ int main(void)
 			  int len = snprintf(txBuf, sizeof(txBuf), "\033[2K\033[1GRPM: %4ld", (long)RPM); //Uses ANSIS formatting to to store in txbuf so we can print the RPM later on
 			  HAL_UART_Transmit_DMA(&huart2,(uint8_t *) txBuf, len);
 
+
+	 		  if (duty >= 0 && duty <= 100) {
+				  if (target_rpm < RPM) duty -= 0.3;
+				  else if (target_rpm > RPM) duty += 0.3;
+				  TIM1 -> CCR1 = duty; //Sets duty cycle
+			 	  }
+	 		  else if (duty > 100) duty = 100;
+			  else TIM1 -> CCR1 = 0;
+
 			  last_time += elapsed; //sets the last time to the current time so that when we run this again after interval we compare to this time we had
-	   }
-	   }
+
+		  }
+	  }
+
 
   }
   /* USER CODE END 3 */
