@@ -95,6 +95,7 @@ float RPM = 0; //RPM
 uint32_t elapsed = 0; //Looks at elapsed time
 
 float target_rpm = 0;
+float error = 0;
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 	uart_rx_ready = 1; //Sets uart back to 1 after UART Rx is finished
@@ -211,13 +212,19 @@ int main(void)
 			  int len = snprintf(txBuf, sizeof(txBuf), "\033[2K\033[1GRPM: %4ld", (long)RPM); //Uses ANSIS formatting to to store in txbuf so we can print the RPM later on
 			  HAL_UART_Transmit_DMA(&huart2,(uint8_t *) txBuf, len);
 
+			  error = target_rpm - RPM;
 
 	 		  if (duty >= 0 && duty <= 100) {
-				  if (target_rpm < RPM) duty -= 0.3;
-				  else if (target_rpm > RPM) duty += 0.3;
-				  TIM1 -> CCR1 = duty; //Sets duty cycle
+
+				  duty += (1.0/6.0) * error;
+
+				  if ((duty + (1.0/6.0) * error) > (100) ) duty = 100;
+				  else if ((duty + (1.0/6.0) * error) < (0)) duty = 0;
+
+				  TIM1 -> CCR1 = duty * 100; //Sets duty cycle
 			 	  }
 	 		  else if (duty > 100) duty = 100;
+	 		  else if (duty < 0) duty = 0;
 			  else TIM1 -> CCR1 = 0;
 
 			  last_time += elapsed; //sets the last time to the current time so that when we run this again after interval we compare to this time we had
@@ -296,9 +303,9 @@ static void MX_TIM1_Init(void)
 
   /* USER CODE END TIM1_Init 1 */
   htim1.Instance = TIM1;
-  htim1.Init.Prescaler = 170-1;
+  htim1.Init.Prescaler = 1;
   htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim1.Init.Period = 100;
+  htim1.Init.Period = 9999;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;

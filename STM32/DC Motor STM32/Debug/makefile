@@ -61,7 +61,7 @@ main-build: DC\ Motor\ STM32.elf secondary-outputs
 
 # Tool invocations
 DC\ Motor\ STM32.elf DC\ Motor\ STM32.map: $(OBJS) $(USER_OBJS) C:\Users\syeda\Documents\Projects\dc-motor-controller-stm32\STM32\DC\ Motor\ STM32\STM32G474RETX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
-	arm-none-eabi-gcc -o "DC Motor STM32.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m4 -T"C:\Users\syeda\Documents\Projects\dc-motor-controller-stm32\STM32\DC Motor STM32\STM32G474RETX_FLASH.ld" --specs=nosys.specs -Wl,-Map="DC Motor STM32.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
+	arm-none-eabi-gcc -o "DC Motor STM32.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m4 -T"C:\Users\syeda\Documents\Projects\dc-motor-controller-stm32\STM32\DC Motor STM32\STM32G474RETX_FLASH.ld" --specs=nosys.specs -Wl,-Map="DC Motor STM32.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb -u _printf_float -Wl,--start-group -lc -lm -Wl,--end-group
 	@echo 'Finished building target: $@'
 	@echo ' '
 
