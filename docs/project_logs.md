@@ -624,3 +624,529 @@ Stage 7 passed. The STM32 successfully read quadrature encoder pulses from the N
 Next step:
 
 Use the measured RPM value as feedback for closed-loop speed control. The next stage should compare target RPM against measured RPM and adjust PWM duty cycle automatically using a basic proportional or PI control algorithm.
+
+## Stage 8 — Closed-loop RPM control using PI feedback
+
+Date: 25/08/2026
+Completed: 25/08/2026
+
+Goal:
+Verify that the STM32 can use measured motor RPM from the quadrature encoder as feedback and automatically adjust PWM duty cycle to reach and maintain a user-selected target RPM.
+
+Circuit/setup:
+
+* Board: NUCLEO-G474RE
+* Motor: 6 V 300 RPM N20 DC gear motor with Hall quadrature encoder
+* Motor driver: soldered perfboard low-side IRLB8721 MOSFET driver
+* Main motor-driver components: IRLB8721 MOSFET, 220 Ω gate resistor, 10 kΩ gate pulldown, 1N5819 flyback diode, bulk capacitor, 100 nF ceramic capacitor
+* Supply: 6 V from bench PSU
+* Current limit: 0.5 A
+* PWM pin/peripheral: PC0 / TIM1_CH1
+* TIM1 timer clock: 170 MHz
+* TIM1 prescaler register: 1
+* TIM1 counter clock: 85 MHz
+* TIM1 auto-reload register: 9999
+* PWM resolution: 10,000 timer counts per PWM period
+* PWM duty resolution: approximately 0.01%
+* Calculated PWM frequency: approximately 8.5 kHz
+* Measured PWM frequency: 8.499 kHz
+* Encoder A pin: PA0 / TIM2_CH1
+* Encoder B pin: PA1 / TIM2_CH2
+* Encoder timer/peripheral: TIM2 encoder mode, TI1 and TI2
+* Encoder supply: PA5 GPIO output driven HIGH at approximately 3.3 V
+* Encoder ground: common ground
+* Encoder counts per gearbox output revolution: approximately 1433.1 counts/rev
+* UART interface: USART2
+* Terminal software: Tera Term
+* Baud rate: 115200
+* Nominal RPM/control update interval: 50 ms
+* Proportional gain: Kp = 7/25 = 0.28
+* Integral gain: Ki = 3
+* MOSFET temperature during testing: cool
+* Important wiring note: STM32 GND, PSU negative, MOSFET source, motor encoder ground, and gate pulldown reference are connected to the same common ground.
+
+Initial setup/control note:
+
+Stage 8 used the same motor driver and quadrature encoder hardware established during Stage 7.
+
+The main firmware change was moving from direct PWM duty-cycle commands to closed-loop speed commands. The user now enters a target speed in RPM over USART2, while the STM32 automatically determines the PWM duty required to reach that speed using encoder feedback.
+
+The controller was developed progressively.
+
+The first version used fixed duty-cycle corrections of approximately ±0.3 percentage points depending on whether measured RPM was above or below the requested value. This confirmed that automatic closed-loop control worked, but the correction size was independent of the magnitude of the speed error.
+
+Error-dependent control was then investigated. This led to separating the controller into proportional and integral components and implementing a PI controller.
+
+TIM1 was also reconfigured to provide much finer PWM duty-cycle resolution. The previous approximately 100-count PWM range was increased to 10,000 counts.
+
+Circuit diagram:
+
+```text
+Motor power circuit:
+
+       +6 V from PSU
+            │
+            ├───────────────┐
+            │               │
+          Motor          1N5819 diode
+            │        cathode/stripe ↑
+            │        anode ↓
+            ├───────────────┘
+            │
+       Drain — IRLB8721 — Source
+                              │
+                              │
+PSU negative / common ground ─┴──────── STM32 GND
+                              │
+                              │
+                          10 kΩ pulldown
+                              │
+PC0 PWM ─ 220 Ω ──────────────┘
+        gate resistor
+
+Capacitors:
+bulk capacitor across PSU + and PSU -
+100 nF ceramic capacitor across PSU + and PSU -
+
+Encoder wiring:
+
+Encoder VCC → PA5 GPIO output HIGH (~3.3 V)
+Encoder GND → common ground
+Encoder A   → PA0 / TIM2_CH1
+Encoder B   → PA1 / TIM2_CH2
+
+UART:
+
+STM32 USART2 → Tera Term
+User enters target RPM
+
+Closed-loop control:
+
+Target RPM
+    │
+    ▼
+Compare with measured RPM
+    │
+    ▼
+RPM error
+    │
+    ├───────────────┐
+    ▼               ▼
+Proportional     Integral
+response         response
+    │               │
+    └───────┬───────┘
+            ▼
+         PI output
+            │
+            ▼
+        PWM duty
+            │
+            ▼
+          Motor
+            │
+            ▼
+     Quadrature encoder
+            │
+            └────────────→ measured RPM feedback
+```
+
+Expected result:
+
+* User enters a target RPM over UART.
+* STM32 measures actual motor RPM using TIM2 encoder feedback.
+* STM32 calculates RPM error.
+* Proportional control reacts immediately to the current error.
+* Integral control accumulates persistent error over time.
+* PWM duty automatically increases or decreases as required.
+* Motor reaches and maintains the requested speed.
+* Steady-state error remains very small.
+* PWM duty remains limited between 0% and 100%.
+* Motor remains stable without continuous oscillation.
+* UART remains responsive to new target RPM commands.
+
+PI control method:
+
+Speed error:
+
+```text
+error = target_rpm - measured_RPM
+```
+
+Interpretation:
+
+```text
+Positive error → motor is running too slowly
+Negative error → motor is running too quickly
+Zero error     → measured speed matches target speed
+```
+
+Proportional term:
+
+```text
+prop = Kp × error
+
+Kp = 7 / 25
+Kp = 0.28
+```
+
+This gives:
+
+```text
+25 RPM error  → 7 duty percentage points
+50 RPM error  → 14 duty percentage points
+100 RPM error → 28 duty percentage points
+```
+
+The proportional term is recalculated during every controller update and therefore responds only to the current RPM error.
+
+Integral term:
+
+```text
+integral = integral + error × elapsed_time_seconds × Ki
+```
+
+Integral gain:
+
+```text
+Ki = 3
+```
+
+The integral term stores the effect of persistent error over time.
+
+Unlike the proportional term, the integral contribution retains its previous value. If the motor remains slightly below or above the requested speed, the integral term continues changing until sufficient control effort has accumulated to remove the remaining steady-state error.
+
+Actual elapsed time is measured using `HAL_GetTick()` and converted from milliseconds to seconds.
+
+PI output:
+
+```text
+duty = prop + integral
+```
+
+The proportional term provides immediate correction while the integral term provides the stored control effort required to maintain the desired speed.
+
+At approximately zero RPM error:
+
+```text
+prop ≈ 0
+
+integral remains stored
+
+duty ≈ integral contribution required to maintain the target RPM
+```
+
+PWM duty is limited to the physical actuator range:
+
+```text
+0% ≤ duty ≤ 100%
+```
+
+The integral value is also limited when the output reaches its boundaries, providing basic protection against integral windup.
+
+PWM timer configuration:
+
+TIM1 was reconfigured to increase PWM duty-cycle resolution.
+
+```text
+TIM1 input clock = 170 MHz
+
+Prescaler register = 1
+
+Actual prescaler division:
+PSC + 1 = 2
+
+Counter clock:
+170 MHz / 2 = 85 MHz
+
+ARR = 9999
+
+Counter states:
+0 to 9999 = 10,000 timer ticks
+```
+
+Timer tick period:
+
+```text
+1 / 85 MHz ≈ 11.76 ns
+```
+
+PWM period:
+
+```text
+10,000 × 11.76 ns
+≈ 117.6 µs
+```
+
+Calculated PWM frequency:
+
+```text
+85 MHz / 10,000
+≈ 8.5 kHz
+```
+
+Measured PWM frequency:
+
+```text
+8.499 kHz
+```
+
+The measured result therefore agrees closely with the calculated PWM frequency.
+
+Duty-cycle conversion:
+
+```text
+TIM1->CCR1 = duty × 100
+```
+
+Examples:
+
+```text
+1.00% duty   → CCR1 ≈ 100
+29.00% duty  → CCR1 ≈ 2900
+50.00% duty  → CCR1 ≈ 5000
+84.00% duty  → CCR1 ≈ 8400
+100.00% duty → CCR1 = 10000
+```
+
+The 10,000-count range gives approximately 0.01% duty-cycle resolution.
+
+RPM calculation method:
+
+```text
+delta_count = current_count - previous_count
+
+RPM =
+(delta_count / counts_per_rev)
+×
+(60000 / elapsed_time_ms)
+```
+
+Encoder calibration:
+
+```text
+counts_per_rev ≈ 1433.1 counts/output revolution
+```
+
+Nominal controller update interval:
+
+```text
+50 ms
+```
+
+The actual elapsed time is calculated using:
+
+```text
+HAL_GetTick() - last_time
+```
+
+This allows both RPM calculation and integral accumulation to use the real elapsed time if UART input causes an update to occur later than exactly 50 ms.
+
+UART behaviour:
+
+USART2 now receives requested motor speed rather than PWM duty.
+
+Example:
+
+```text
+252
+```
+
+represents:
+
+```text
+Target RPM = 252
+```
+
+Target RPM is limited to:
+
+```text
+0–300 RPM
+```
+
+Tera Term displays the selected target RPM and continuously updated measured RPM while the PI controller operates.
+
+Measurements / observations:
+
+| Test | Target RPM | Measured steady RPM | Final duty % |   Steady-state error | Behaviour |
+| ---- | ---------: | ------------------: | -----------: | -------------------: | --------- |
+| 1    |          0 |               0 RPM |         0.0% |                0 RPM | Stable    |
+| 2    |        100 |            ~100 RPM |        29.0% | approximately ±1 RPM | Stable    |
+| 3    |        150 |            ~150 RPM |        42.1% | approximately ±1 RPM | Stable    |
+| 4    |        200 |            ~200 RPM |        59.7% | approximately ±1 RPM | Stable    |
+| 5    |        250 |            ~250 RPM |        84.0% | approximately ±1 RPM | Stable    |
+| 6    |        300 |            ~300 RPM |       100.0% | approximately ±1 RPM | Stable    |
+
+Additional observations:
+
+* Measured RPM generally remained at the requested value.
+* Small fluctuations of approximately ±1 RPM were observed.
+* The motor would sometimes briefly display approximately 1 RPM below the target.
+* Large target-speed changes produced a brief transient overshoot.
+* The overshoot lasted approximately half a second before the controller settled.
+* No sustained oscillation was observed.
+* The motor successfully reached 300 RPM.
+* Reaching 300 RPM required approximately 100% PWM duty.
+* MOSFET remained cool during testing.
+* STM32 remained stable during testing.
+* PWM waveform remained clean and stable.
+
+Evidence captured:
+
+* Stable closed-loop RPM screenshot: `Target RPM 252.png`
+* Target-change screenshot: `From 252 to 100.png`
+* PWM oscilloscope screenshot: `100 RPM Waveform.png`
+* Stage 8 hardware/wiring photo: `Wiring Setup.jpg`
+* Git commit/reference:
+
+### UART closed-loop control output
+
+Evidence file:
+
+```text
+Target RPM 252.png
+```
+
+The target RPM was set to 252 RPM.
+
+The measured RPM settled at approximately 252 RPM, demonstrating that the PI controller could automatically determine the PWM duty required to maintain the requested speed.
+
+### Stage 8 wiring
+
+Evidence file:
+
+```text
+Wiring Setup.jpg
+```
+
+The image shows the complete Stage 8 test setup including the NUCLEO-G474RE, soldered MOSFET motor-driver circuit, N20 gear motor, encoder wiring, and bench test connections.
+
+The hardware remained fundamentally the same as Stage 7, with Stage 8 primarily introducing firmware and PWM timer changes.
+
+### PWM waveform
+
+Evidence file:
+
+```text
+100 RPM Waveform.png
+```
+
+The oscilloscope waveform was captured while the motor was operating at a target speed of approximately 100 RPM.
+
+At this operating point:
+
+```text
+Target RPM ≈ 100 RPM
+PWM duty ≈ 29.0%
+Measured PWM frequency = 8.499 kHz
+```
+
+The measured frequency closely matches the theoretical approximately 8.5 kHz value calculated from the TIM1 configuration.
+
+The waveform also demonstrates the expected PWM switching signal being supplied to the MOSFET gate.
+
+### Controller response
+
+Evidence file:
+
+```text
+From 252 to 100.png
+```
+
+The target speed was changed from approximately 252 RPM to 100 RPM.
+
+The controller automatically reduced PWM duty and brought the measured speed to approximately 100 RPM without requiring the user to manually select a new duty cycle.
+
+A short transient overshoot can occur following larger target changes, but the motor settles quickly and maintains the requested speed to approximately ±1 RPM.
+
+Problems found:
+
+1. The initial Stage 8 controller changed PWM duty by fixed increments of approximately ±0.3 percentage points regardless of RPM error magnitude.
+
+2. A first error-dependent calculation used:
+
+```text
+(1 / 6) × error
+```
+
+Because both values were integers, C performed integer division and evaluated `1 / 6` as zero.
+
+3. STM32CubeIDE Live Expressions displayed inconsistent values during debugging. Physical behaviour was verified using UART output, oscilloscope measurements, motor behaviour, and peripheral/register checks.
+
+4. The previous approximately 100-count PWM timer period provided only roughly 1% duty-cycle resolution and was too coarse for precise fractional controller corrections.
+
+5. Adding an error-dependent correction directly to the previous duty value produced accumulated/integral-like behaviour rather than pure proportional control.
+
+6. Proportional and integral controller behaviour initially had to be separated conceptually before implementing the final PI controller.
+
+7. Integral accumulation initially risked using accumulated total time rather than the elapsed time of the current controller sample.
+
+8. A dedicated floating-point integral state was required rather than reusing the UART buffer index.
+
+9. Integral windup had to be considered because the PWM actuator is physically limited to the range 0–100%.
+
+10. Large target-speed changes produced a small transient overshoot before the controller settled.
+
+Fixes made:
+
+* Changed UART commands from direct PWM duty input to target RPM input.
+* Limited target RPM to 0–300 RPM.
+* Implemented initial fixed-step closed-loop feedback.
+* Replaced fixed-step control with error-dependent control.
+* Corrected integer division by using floating-point arithmetic.
+* Separated proportional and integral controller contributions.
+* Implemented `Kp = 7/25 = 0.28`.
+* Implemented `Ki = 3`.
+* Included actual elapsed time in integral accumulation.
+* Added proportional and integral contributions to calculate final duty.
+* Limited PWM duty to 0–100%.
+* Added basic integral limiting to reduce windup.
+* Changed TIM1 prescaler register to 1.
+* Changed TIM1 ARR to 9999.
+* Increased PWM resolution to approximately 0.01%.
+* Achieved a calculated PWM frequency of approximately 8.5 kHz.
+* Verified measured PWM frequency at 8.499 kHz.
+* Verified steady-state tracking from 0 RPM through 300 RPM.
+* Achieved approximately ±1 RPM steady-state accuracy.
+* Verified automatic response to large target-speed changes.
+* Confirmed that transient overshoot settles quickly.
+* Confirmed MOSFET remained cool during operation.
+
+Conclusion:
+
+Stage 8 passed.
+
+The STM32 successfully performs closed-loop motor speed control using quadrature encoder feedback and a proportional-integral controller.
+
+The user enters a requested motor speed between 0 and 300 RPM through USART2. TIM2 measures actual motor speed using the quadrature encoder, and the STM32 continuously calculates the difference between requested and measured RPM.
+
+A proportional term provides immediate response to the current RPM error while an integral term accumulates persistent error over time and supplies the control effort required to remove steady-state error.
+
+TIM1 was reconfigured to provide 10,000 PWM timer counts per period, giving approximately 0.01% duty-cycle resolution. The calculated PWM frequency was approximately 8.5 kHz and the oscilloscope measured 8.499 kHz.
+
+Steady-state testing produced approximately:
+
+```text
+Target 0 RPM   → 0.0% duty
+Target 100 RPM → 29.0% duty
+Target 150 RPM → 42.1% duty
+Target 200 RPM → 59.7% duty
+Target 250 RPM → 84.0% duty
+Target 300 RPM → 100.0% duty
+```
+
+Across the tested range, measured speed remained approximately within ±1 RPM of the requested value.
+
+Larger target changes caused a brief transient overshoot lasting approximately half a second, after which the controller settled quickly. No sustained oscillation was observed.
+
+The MOSFET remained cool, the STM32 remained stable, and the motor successfully reached its rated approximately 300 RPM speed at 100% duty.
+
+Stage 8 therefore demonstrates successful encoder-based closed-loop PI speed control.
+
+Next step:
+
+Commit and tag the completed Stage 8 implementation and evidence.
+
+The next project stage will introduce motor-current measurement using the 0.1 Ω current-sense resistor, followed by current protection and integration of speed control with current monitoring.
+
+Later project stages will include LTspice modelling, MATLAB modelling and response validation, and final Altium schematic/PCB development.

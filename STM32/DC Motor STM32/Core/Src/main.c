@@ -94,8 +94,9 @@ int32_t delta_count = 0; //  To look at how the counts have changed in set time
 float RPM = 0; //RPM
 uint32_t elapsed = 0; //Looks at elapsed time
 
-float target_rpm = 0;
-float error = 0;
+float target_rpm = 0; //Sets a target RPM
+float error = 0; //Difference between target RPM and actual RPM
+float integral = 0, prop = 0;  //Stored proportional and integral contribution to PI controller output
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 	uart_rx_ready = 1; //Sets uart back to 1 after UART Rx is finished
@@ -142,7 +143,7 @@ int main(void)
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1); //PWM by itself
   HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL); // Starts encoder
 
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, GPIO_PIN_SET); //Sets pin to 3.3V to power the encoder
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, GPIO_PIN_SET); //Sets pin HIGH to 3.3V to power the encoder
 
   last_time = HAL_GetTick(); //Syncs this variable to current time since MCU running, so that we can calculate elpased time
 
@@ -168,7 +169,7 @@ int main(void)
 
 	 		  target_rpm = atoi(rxBuf); //Converts rxBuf values to an actual integer
 
-	 		  if(target_rpm < 0) target_rpm = 0; //Makes sure that program doesnt break by entering less than 0 or more than 100
+	 		  if(target_rpm < 0) target_rpm = 0; //Makes sure that program doesnt break by entering less than 0 or more than 300
 	 		  if(target_rpm > 300) target_rpm = 300;
 
 	 		 int len = snprintf(txBuf, sizeof(txBuf), "\r\nTarget RPM: %ld \r\n", (long)target_rpm); //snprint returns a length and also reformats txbuf to the string typed
@@ -212,16 +213,23 @@ int main(void)
 			  int len = snprintf(txBuf, sizeof(txBuf), "\033[2K\033[1GRPM: %4ld", (long)RPM); //Uses ANSIS formatting to to store in txbuf so we can print the RPM later on
 			  HAL_UART_Transmit_DMA(&huart2,(uint8_t *) txBuf, len);
 
-			  error = target_rpm - RPM;
+			  error = target_rpm - RPM;  //Speed error: positive = motor too slow, negative = motor too fast
 
 	 		  if (duty >= 0 && duty <= 100) {
+	 			  prop = (7.0/25.0) * error;
+	 			  if (error != 0) {
+	 				  integral += error * (elapsed/1000.0f) * 2;
+	 				 // Integral term accumulates error over time.
+	 				 // elapsed is converted from milliseconds to seconds.
+	 				 // Integral adds up, essentially Proportional brings us close to the target to give time for integral to get to the target based on RPM
+	 			  }
 
-				  duty += (1.0/6.0) * error;
+				  duty = prop + integral; // PI controller output = immediate proportional response + stored integral correction.
 
-				  if ((duty + (1.0/6.0) * error) > (100) ) duty = 100;
-				  else if ((duty + (1.0/6.0) * error) < (0)) duty = 0;
+				  if (duty > 100) duty = 100, integral = 100; // Saturate controller output at 100% duty and limit integral growth.
+				  else if (duty < 0) duty = 0, integral = 0; // Single-direction motor driver cannot command negative duty.
 
-				  TIM1 -> CCR1 = duty * 100; //Sets duty cycle
+				  TIM1 -> CCR1 = duty * 100; //Sets duty cycle, ARR = 9999 gives 10,000 PWM counts, so 1 duty percentage point = 100 CCR counts.
 			 	  }
 	 		  else if (duty > 100) duty = 100;
 	 		  else if (duty < 0) duty = 0;
