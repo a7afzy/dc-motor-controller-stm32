@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc">
+<title id="title">Holding 300 RPM took full duty</title>
+<desc id="desc">Final PWM duty at each target. 0 RPM at 0.0%, 100 RPM at 29.0%, 150 RPM at 42.1%, 200 RPM at 59.7%, 250 RPM at 84.0%, 300 RPM at 100.0%.</desc>
+<rect x="0" y="0" width="1280" height="720" fill="#F7FAFA" rx="0" />
+<text x="54" y="60" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="21" font-weight="700" fill="#00765F" letter-spacing="1">STM32   /   MOTOR CONTROL</text>
+<text x="1224" y="60" text-anchor="end" font-family="Liberation Mono,Courier New,monospace" font-size="20" font-weight="400" fill="#476073" letter-spacing="1">SYED AFFAN WAKIL</text>
+<text x="52" y="131" text-anchor="start" font-family="Liberation Sans,Arial,sans-serif" font-size="54" font-weight="700" fill="#112B40" letter-spacing="-1.1">Holding 300 RPM took full duty</text>
+<text x="54" y="177" text-anchor="start" font-family="Liberation Sans,Arial,sans-serif" font-size="26" font-weight="400" fill="#476073" letter-spacing="0">Final PWM duty at each target speed on my 6 V gearmotor.</text>
+<text x="54" y="244" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="20" font-weight="700" fill="#476073" letter-spacing="0">TARGET SPEED</text>
+<text x="281" y="244" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="20" font-weight="700" fill="#476073" letter-spacing="0">PWM DUTY</text>
+<text x="1224" y="244" text-anchor="end" font-family="Liberation Mono,Courier New,monospace" font-size="20" font-weight="700" fill="#476073" letter-spacing="0">FINAL DUTY</text>
+<text x="54" y="301" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">0 RPM</text>
+<rect x="282" y="278" width="800" height="28" fill="#E7F0F4" rx="3" />
+<line x1="282" y1="278" x2="282" y2="306" stroke="#476073" stroke-width="2.5" />
+<text x="1224" y="301" text-anchor="end" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">0.0%</text>
+<text x="54" y="355" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">100 RPM</text>
+<rect x="282" y="332" width="800" height="28" fill="#E7F0F4" rx="3" />
+<rect x="282" y="332" width="232" height="28" fill="#00765F" rx="3" />
+<text x="1224" y="355" text-anchor="end" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">29.0%</text>
+<text x="54" y="409" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">150 RPM</text>
+<rect x="282" y="386" width="800" height="28" fill="#E7F0F4" rx="3" />
+<rect x="282" y="386" width="336.8" height="28" fill="#00765F" rx="3" />
+<text x="1224" y="409" text-anchor="end" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">42.1%</text>
+<text x="54" y="463" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">200 RPM</text>
+<rect x="282" y="440" width="800" height="28" fill="#E7F0F4" rx="3" />
+<rect x="282" y="440" width="477.6" height="28" fill="#00765F" rx="3" />
+<text x="1224" y="463" text-anchor="end" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">59.7%</text>
+<text x="54" y="517" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">250 RPM</text>
+<rect x="282" y="494" width="800" height="28" fill="#E7F0F4" rx="3" />
+<rect x="282" y="494" width="672" height="28" fill="#00765F" rx="3" />
+<text x="1224" y="517" text-anchor="end" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">84.0%</text>
+<text x="54" y="571" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#112B40" letter-spacing="0">300 RPM</text>
+<rect x="282" y="548" width="800" height="28" fill="#E7F0F4" rx="3" />
+<rect x="282" y="548" width="800" height="28" fill="#A0460D" rx="3" />
+<text x="1224" y="571" text-anchor="end" font-family="Liberation Mono,Courier New,monospace" font-size="26" font-weight="700" fill="#A0460D" letter-spacing="0">100.0%</text>
+<line x1="54" y1="609" x2="1226" y2="609" stroke="#C3D4DA" stroke-width="2" />
+<text x="54" y="656" text-anchor="start" font-family="Liberation Sans,Arial,sans-serif" font-size="27" font-weight="700" fill="#112B40" letter-spacing="0">At 250 RPM I had 16 percentage points of duty left. At 300 RPM I had none.</text>
+<text x="54" y="693" text-anchor="start" font-family="Liberation Mono,Courier New,monospace" font-size="20" font-weight="400" fill="#476073" letter-spacing="0">Stage 8 bench tests   /   NUCLEO-G474RE   /   N20 gearmotor with encoder feedback</text>
+</svg>
